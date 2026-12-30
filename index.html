@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-Ufa2suErHNZBhh6vr6NsCPTj79hW1W1nt5PjrxVUoME='; style-src 'sha256-TgucpvOWd9NX9j2dZi7+BRSsSpM5tIfchTG9fs8qIwk='; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer"><title>Dashboard-Freigabe</title><style>body{margin:0;background:#0f171d;color:#e8eef2;font:17px/1.5 system-ui,sans-serif}main{max-width:34rem;margin:auto;padding:24px 20px}h1{font-size:1.3rem}.gross{font-size:1.8rem;font-weight:700;margin:.5rem 0}dt{color:#9fb2bf;font-size:.9rem;margin-top:12px}dd{margin:0}.code{font-family:ui-monospace,monospace;overflow-wrap:anywhere}button,a{display:block;box-sizing:border-box;width:100%;padding:15px;border:0;border-radius:12px;background:#65c7f5;color:#06202e;font:600 1.05rem system-ui;text-align:center;text-decoration:none}textarea{box-sizing:border-box;width:100%;margin-top:16px;font-family:ui-monospace,monospace}[hidden]{display:none!important}</style></head>
+<body><main><h1>Dashboard-Freigabe</h1>
+<section id="freigabe" hidden><p id="version" class="gross"></p><dl><dt>Zielsystem</dt><dd id="ziel"></dd><dt>Repository</dt><dd id="repo"></dd><dt>Prüfsumme (SHA-256)</dt><dd id="hash" class="code"></dd><dt>Commit</dt><dd id="commit" class="code"></dd></dl>
+<p>Nur freigeben, wenn der Link aus der Prüfung durch ChatGPT stammt.</p><button id="knopf"></button><a id="weiter" hidden rel="noreferrer">Auf GitHub öffnen und absenden</a></section>
+<section id="einrichten" hidden><p>Einmalige Einrichtung: legt den Schlüssel auf diesem iPhone an.</p><button id="neu">Schlüssel anlegen</button><textarea id="schluessel" hidden readonly rows="5"></textarea></section>
+<p id="meldung" role="status"></p></main><script>'use strict';
+const REPO = 'offen/offen', ZIEL = 'VM103', INSTALLATION = '10bb8f391ad38a0b5295006b8f09d2ee', PASSKEY = '';
+const vonB64u = (t) => Uint8Array.from(atob(t.replace(/-/g, '+').replace(/_/g, '/')), (x) => x.charCodeAt(0));
+const $ = (id) => document.getElementById(id);
+const b64u = (b) => btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const b64 = (b) => btoa(String.fromCharCode(...new Uint8Array(b)));
+const p = new URLSearchParams(location.hash.slice(1));
+const v = p.get('v') || '', c = p.get('c') || '', h = p.get('h') || '';
+const aus = v === '0';
+const ok = aus || (/^[1-9]\d{0,5}$/.test(v) && /^[0-9a-f]{40}$/.test(c) && /^[0-9a-f]{64}$/.test(h));
+const melde = (t) => { $('meldung').textContent = t; };
+addEventListener('hashchange', () => location.reload());
+if (location.hash && !ok) melde('Dieser Link ist unvollständig. Bitte nichts freigeben.');
+else if (ok && !PASSKEY) melde('Die Seite ist noch nicht eingerichtet.');
+else if (ok) {
+  $('freigabe').hidden = false;
+  $('version').textContent = aus ? 'Dashboard ausschalten' : 'Version ' + v;
+  $('ziel').textContent = `${ZIEL} (${INSTALLATION.slice(0, 8)})`;
+  $('repo').textContent = REPO;
+  $('hash').textContent = aus ? '–' : h.match(/.{8}/g).join(' ');
+  $('commit').textContent = aus ? '–' : c;
+  $('knopf').textContent = aus ? 'Mit Passkey ausschalten' : 'Mit Passkey freigeben';
+  $('knopf').onclick = async () => {
+    try {
+      const m = `SHCC-FREIGABE-2|${REPO}|${INSTALLATION}|${ZIEL}|v${v}|${aus ? '0'.repeat(40) : c}|${aus ? '0'.repeat(64) : h}|${Date.now()}`;
+      const challenge = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(m));
+      const k = await navigator.credentials.get({ publicKey: { challenge, rpId: location.hostname, userVerification: 'required', allowCredentials: [{ type: 'public-key', id: vonB64u(PASSKEY) }] } });
+      const body = JSON.stringify({ m, a: b64u(k.response.authenticatorData), c: b64u(k.response.clientDataJSON), s: b64u(k.response.signature) });
+      const u = `https://github.com/${REPO}/issues/new?` + new URLSearchParams({ title: aus ? 'Dashboard ausschalten' : 'Freigabe v' + v, body });
+      $('weiter').href = u; $('weiter').hidden = false; $('knopf').hidden = true;
+      melde('Unterschrieben. Jetzt innerhalb von 10 Minuten auf GitHub absenden.');
+    } catch (e) { melde('Nicht freigegeben: ' + e.name); }
+  };
+} else {
+  $('einrichten').hidden = false;
+  $('neu').onclick = async () => {
+    try {
+      const k = await navigator.credentials.create({ publicKey: {
+        challenge: crypto.getRandomValues(new Uint8Array(32)), rp: { id: location.hostname, name: 'Dashboard-Freigabe' },
+        user: { id: crypto.getRandomValues(new Uint8Array(16)), name: 'Dashboard-Freigabe ' + ZIEL, displayName: 'Dashboard-Freigabe ' + ZIEL },
+        pubKeyCredParams: [{ type: 'public-key', alg: -7 }], authenticatorSelection: { residentKey: 'required', userVerification: 'required' } } });
+      $('schluessel').value = `Schlüssel: ${b64(k.response.getPublicKey())}\nPasskey-Kennung: ${b64u(k.rawId)}`; $('schluessel').hidden = false;
+      melde('Beide Angaben werden für App, Lader und diese Seite gebraucht. Sie sind nicht geheim.');
+    } catch (e) { melde('Nicht eingerichtet: ' + e.name); }
+  };
+}
+</script></body></html>
